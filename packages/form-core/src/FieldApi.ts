@@ -1784,6 +1784,11 @@ export class FieldApi<
       }
     }
 
+    // Track the abort controllers created during this validateAsync call so we
+    // can later determine whether a newer validation has started (and therefore
+    // we should NOT clear isValidating when our promises settle).
+    const controllersUsed = new Map<ValidationErrorMapKeys, AbortController>()
+
     const validateFieldAsyncFn = (
       field: AnyFieldApi,
       validateObj: AsyncValidator<any>,
@@ -1798,6 +1803,9 @@ export class FieldApi<
       this.getInfo().validationMetaMap[errorMapKey] = {
         lastAbortController: controller,
       }
+
+      // Record the controller for the post-completion check below.
+      controllersUsed.set(errorMapKey, controller)
 
       promises.push(
         new Promise<ValidationError | undefined>(async (resolve) => {
@@ -1886,12 +1894,22 @@ export class FieldApi<
       await Promise.all(linkedPromises)
     }
 
-    // Only reset isValidating if we set it to true earlier
+    // Only reset isValidating if we set it to true earlier AND no newer
+    // async validation has started in the meantime. A newer call would have
+    // overwritten validationMetaMap[key].lastAbortController with a different
+    // controller instance, so a simple reference check is sufficient.
     if (hasAsyncValidators) {
-      this.setMeta((prev) => ({ ...prev, isValidating: false }))
+      const isLatestValidation = [...controllersUsed.entries()].every(
+        ([key, controller]) =>
+          this.getInfo().validationMetaMap[key]?.lastAbortController ===
+          controller,
+      )
+      if (isLatestValidation) {
+        this.setMeta((prev) => ({ ...prev, isValidating: false }))
 
-      for (const linkedField of linkedFields) {
-        linkedField.setMeta((prev) => ({ ...prev, isValidating: false }))
+        for (const linkedField of linkedFields) {
+          linkedField.setMeta((prev) => ({ ...prev, isValidating: false }))
+        }
       }
     }
 

@@ -1153,6 +1153,73 @@ describe('field api', () => {
     })
   })
 
+  it('should keep isValidating true while a subsequent debounced async validation is still pending', async () => {
+    vi.useFakeTimers()
+
+    let callCount = 0
+    const resolvers: Array<() => void> = []
+
+    const form = new FormApi({
+      defaultValues: { name: 'test' },
+    })
+    form.mount()
+
+    const field = new FieldApi({
+      form,
+      name: 'name',
+      validators: {
+        onChangeAsyncDebounceMs: 500,
+        onChangeAsync: async () => {
+          callCount++
+          await new Promise<void>((resolve) => {
+            resolvers.push(resolve)
+          })
+          return undefined
+        },
+      },
+    })
+    field.mount()
+
+    // Touch the field so that validate('change') is not skipped
+    field.setMeta((prev) => ({ ...prev, isTouched: true }))
+
+    // First validate: starts debounce timer. isValidating is set to true only
+    // after the internal formValidationResultPromise resolves (one microtask tick).
+    field.handleChange('a')
+    // Flush microtasks so validateAsync can pass its formValidationResultPromise
+    // await and then set isValidating = true.
+    await Promise.resolve()
+    expect(field.getMeta().isValidating).toBe(true)
+
+    // Advance 500ms so the first debounce fires and P1 (first async op) begins
+    await vi.advanceTimersByTimeAsync(500)
+    expect(callCount).toBe(1)
+
+    // Second validate while P1 is still in flight: new debounce timer starts.
+    // The controller for the first validateAsync call is overwritten in
+    // validationMetaMap by the second call.
+    field.handleChange('b')
+    await Promise.resolve()
+    expect(field.getMeta().isValidating).toBe(true)
+
+    // Complete P1. The first validateAsync call's Promise.all now settles.
+    // Without the fix it would set isValidating=false here even though the
+    // second debounce (500ms from the second handleChange) is still pending.
+    resolvers[0]!()
+    await Promise.resolve()
+
+    // isValidating must still be true: the second debounce hasn't fired yet
+    expect(field.getMeta().isValidating).toBe(true)
+
+    // Fire the second debounce, let P2 run and complete
+    await vi.advanceTimersByTimeAsync(500)
+    expect(callCount).toBe(2)
+    resolvers[1]!()
+    await vi.runAllTimersAsync()
+
+    expect(field.getMeta().isValidating).toBe(false)
+  })
+
   it('should run async validation onBlur with debounce', async () => {
     vi.useFakeTimers()
     const sleepMock = vi.fn().mockImplementation(sleep)
