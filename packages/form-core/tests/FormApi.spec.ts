@@ -2802,6 +2802,39 @@ describe('form api', () => {
     expect(field.state.meta.errorMap.onSubmit).toBe(undefined)
   })
 
+  it("should create fieldMeta for fields reported by async form validator even when no Field component is mounted", async () => {
+    vi.useFakeTimers()
+
+    const form = new FormApi({
+      defaultValues: {
+        age: 0,
+      },
+      validators: {
+        onSubmitAsync: async ({ value }) => {
+          await sleep(1)
+          if (value.age < 18) {
+            return { fields: { age: 'Must be at least 18' } }
+          }
+          return
+        },
+      },
+    })
+    form.mount()
+
+    // No FieldApi / Field component is mounted for 'age'. The fieldMeta entry
+    // does not exist yet. An async form validator that returns a field error
+    // should still create the meta so consumers can read it.
+    expect(form.getFieldMeta('age')).toBeUndefined()
+
+    form.handleSubmit()
+    await vi.runAllTimersAsync()
+
+    const ageMeta = form.getFieldMeta('age')
+    expect(ageMeta).toBeDefined()
+    expect(ageMeta?.errorMap.onSubmit).toBe('Must be at least 18')
+    expect(ageMeta?.errors).toContain('Must be at least 18')
+  })
+
   it("should be able to set errors on nested field inside of an array from the form's validators", async () => {
     interface Employee {
       firstName: string

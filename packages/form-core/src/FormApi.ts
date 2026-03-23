@@ -1899,15 +1899,17 @@ export class FormApi<
           }
           const errorMapKey = getErrorMapKey(validateObj.cause)
 
-          for (const field of Object.keys(
-            this.state.fieldMeta,
-          ) as DeepKeys<TFormData>[]) {
-            if (this.baseStore.state.fieldMetaBase[field] === undefined) {
-              continue
-            }
+          // Include fields reported by the form validator even when they have
+          // no mounted Field component yet (i.e. not in fieldMeta). Without
+          // this, async form validators that return field-level errors cannot
+          // create fieldMeta for those fields, so the errors are silently lost.
+          const allFieldsToProcess = new Set([
+            ...Object.keys(this.state.fieldMeta),
+            ...Object.keys(fieldErrorsFromFormValidators || {}),
+          ] as DeepKeys<TFormData>[])
 
-            const fieldMeta = this.getFieldMeta(field)
-            if (!fieldMeta) continue
+          for (const field of allFieldsToProcess) {
+            const fieldMeta = this.getFieldMeta(field) ?? defaultFieldMeta
 
             const {
               errorMap: currentErrorMap,
@@ -1930,7 +1932,7 @@ export class FormApi<
               // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
               currentErrorMap?.[errorMapKey] !== newErrorValue
             ) {
-              this.setFieldMeta(field, (prev) => ({
+              this.setFieldMeta(field, (prev = defaultFieldMeta) => ({
                 ...prev,
                 errorMap: {
                   ...prev.errorMap,
